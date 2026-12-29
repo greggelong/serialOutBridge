@@ -1,0 +1,97 @@
+// @board: Arduino Uno R3
+// @serial vars: digitalOut, servoOut
+//
+// Outbound Web Serial receiver (PC -> MCU) for Arduino Uno R3.
+// Listens for newline-terminated ASCII commands from the browser:
+//   D <0|1>     -> Digital ON/OFF on DIGITAL_PIN (pin 8)
+//   S <0..180>  -> Servo angle in degrees on SERVO_PIN (pin 9)
+
+#include <Servo.h>
+
+const int DIGITAL_PIN = 8; // Digital output (e.g., LED + 220 ohm resistor to GND)
+const int SERVO_PIN = 9;   // Signal wire for hobby servo (5V, GND, D9)
+
+Servo armServo;
+String lineBuffer = ""; // Accumulates incoming serial characters until '\n'
+
+void setup()
+{
+    pinMode(DIGITAL_PIN, OUTPUT);
+    digitalWrite(DIGITAL_PIN, LOW);
+
+    // Attach servo and park at center (90 deg) on startup
+    armServo.attach(SERVO_PIN);
+    armServo.write(90);
+
+    // Must match the baud rate selected in the browser UI
+    Serial.begin(9600);
+}
+
+void applyCommand(String cmd)
+{
+    cmd.trim(); // Remove leading/trailing whitespace or '\r'
+    if (cmd.length() == 0)
+        return;
+
+    char mode = toupper(cmd.charAt(0)); // Command letter: 'D' or 'S'
+    int spaceIdx = cmd.indexOf(' ');
+    if (spaceIdx < 0)
+        return; // Ignore malformed commands without a value
+
+    int value = cmd.substring(spaceIdx + 1).toInt();
+
+    switch (mode)
+    {
+    case 'D':
+    {
+        // Convert any non-zero value to HIGH (1), otherwise LOW (0)
+        int state = (value != 0) ? HIGH : LOW;
+        digitalWrite(DIGITAL_PIN, state);
+
+        // Send acknowledgement back to the browser's read loop
+        Serial.print("ACK D ");
+        Serial.println(state);
+        break;
+    }
+
+    case 'S':
+    {
+        // Clamp angle to valid hobby servo range before writing
+        int angle = constrain(value, 0, 180);
+        armServo.write(angle);
+
+        Serial.print("ACK S ");
+        Serial.println(angle);
+        break;
+    }
+
+    default:
+        Serial.print("ERR ");
+        Serial.println(cmd);
+        break;
+    }
+}
+
+void loop()
+{
+    // Read available bytes non-blockingly until a full line ('\n') arrives
+    while (Serial.available() > 0)
+    {
+        char c = (char)Serial.read();
+
+        if (c == '\n')
+        {
+            applyCommand(lineBuffer);
+            lineBuffer = "";
+        }
+        else if (c != '\r')
+        {
+            lineBuffer += c;
+            // Guard against runaway noise if '\n' is ever dropped
+            if (lineBuffer.length() > 64)
+            {
+                lineBuffer = "";
+            }
+        }
+    }
+}
